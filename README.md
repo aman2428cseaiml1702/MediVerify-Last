@@ -22,7 +22,7 @@ preload_from_hub:
     <img alt="MiniLM and FAISS retrieval" src="https://img.shields.io/badge/Retrieval-MiniLM%20%2B%20FAISS-16785f?style=flat-square">
     <img alt="mDeBERTa verification" src="https://img.shields.io/badge/Verification-mDeBERTa-6351a2?style=flat-square">
   </p>
-  <p><a href="#quick-start">Quick start</a> &nbsp; · &nbsp; <a href="#try-a-claim">Try a claim</a> &nbsp; · &nbsp; <a href="#how-verdicts-work">Verdict rules</a> &nbsp; · &nbsp; <a href="deploy/README.md">Deploy</a></p>
+  <p><a href="#quick-start">Quick start</a> &nbsp; · &nbsp; <a href="#try-a-claim">Try a claim</a> &nbsp; · &nbsp; <a href="#how-verdicts-work">Verdict rules</a> &nbsp; · &nbsp; <a href="#research-results">Research results</a> &nbsp; · &nbsp; <a href="deploy/README.md">Deploy</a></p>
 </div>
 
 ---
@@ -195,4 +195,116 @@ Run the local unit tests with `python -m unittest discover -s tests -p "test_*.p
 
 Follow the [deployment guide](deploy/README.md) for Hugging Face Spaces, Vercel forwarding, and Render. For Render, use the [CPU build script](deploy/render/build.sh) and start the service with `python -m src.app`.
 
-<p align="center"><a href="#medverify">Back to MedVerify ↑</a></p>
+---
+
+## Inside a verification
+
+**“Does intervention X reduce symptom Y in adults?”** Imagine three papers mention X. The first describes a planned trial, the second reports findings, and the third studies a different symptom. Only one directly answers the question.
+
+| Passage | Cosine match | Support | Contradiction | Neutral |
+|:---|---:|---:|---:|---:|
+| Trial protocol, results pending | **0.89** | 5% | 5% | 90% |
+| Adult trial reporting a reduction in Y | 0.81 | **80%** | 5% | 15% |
+| Study reporting a different symptom | 0.68 | 5% | 20% | 75% |
+| **Mean across scored passages** | | **30%** | **10%** | **60%** |
+
+*Illustrative scores for a fictional claim.* The protocol has the closest wording. The second passage provides the strongest support. The local verdict is **Supported** because mean support clears 15%, leads contradiction, and one passage reaches 60% support. The neutral circle is still the largest because two passages give little information about the outcome.
+
+<details>
+<summary><strong>How the app calculates the three circles</strong></summary>
+
+For each passage, mDeBERTa reads the evidence as the premise and the interpreted claim as the hypothesis. Softmax converts its three raw scores into probabilities for support, contradiction, and neutrality.
+
+$$
+p_{i,k} = \frac{\exp(z_{i,k})}{\sum_{j \in \{S,C,N\}} \exp(z_{i,j})}
+$$
+
+Here, $i$ identifies the passage and $k$ identifies the label. The website averages each label over the $m$ passages that received scores.
+
+$$
+\mathrm{DisplayedScore}_k = \frac{100}{m}\sum_{i=1}^{m}p_{i,k}
+$$
+
+The support circle in the example is **(5 + 80 + 5) ÷ 3 = 30%**. Cosine similarity helps select the passages. Each evaluated passage contributes equally to the mean.
+
+</details>
+
+### When Gemini and mDeBERTa disagree
+
+| Local verdict | Gemini review | Final verdict |
+|:---|:---|:---|
+| Supported | Supported | 🟢 Supported |
+| Supported | Refuted | 🟠 Uncertain |
+| Refuted | Supported | 🟠 Uncertain |
+| Refuted | Uncertain or unavailable | 🔴 Refuted |
+| Uncertain | Supported or Refuted | 🟠 Uncertain |
+
+The review can change the verdict while the circles continue to show the local passage scores. See the [evidence review prompt](src/verification/ai_review.py) and [decision logic](src/verification/verdict_engine.py).
+
+## Research results
+
+### Does adding live evidence improve verification?
+
+The research pilot ran **the same 90 claims** through three retrieval modes, with 30 claims each in English, Hindi, and Hinglish. The combined experiment pooled curated and live results before ranking. The current website offers curated and live modes separately.
+
+| Evidence mode | Correct verdicts | Accuracy | Coverage | Mean top cosine match |
+|:---|---:|---:|---:|---:|
+| **Curated** | **33 / 90** | **36.67%** | 100% | 0.5658 |
+| Live | 10 / 90 | 11.11% | 62.22% | 0.3278 |
+| Combined | 31 / 90 | 34.44% | 100% | **0.5981** |
+
+**Combined search ranked closer matches first on average. Curated search got two more verdicts right.** Coverage counts claims for which the pipeline returned a verdict, including Uncertain. Live search reached that point for 56 of 90 claims.
+
+<details>
+<summary><strong>Model comparison on the 149- and 210-claim benchmarks</strong></summary>
+
+| Configuration | Accuracy · 149 | Macro-F1 · 149 | Accuracy · 210 | Macro-F1 · 210 |
+|:---|---:|---:|---:|---:|
+| BM25 | 18.79% | 0.1940 | 35.71% | 0.3305 |
+| MiniLM | 26.17% | 0.2927 | **44.29%** | **0.5042** |
+| E5 + NLI | 31.54% | 0.2894 | 33.33% | 0.2497 |
+| Optimized MiniLM gate + E5 + mDeBERTa | **41.61%** | **0.4107** | 38.57% | 0.4742 |
+
+Accuracy counts how many verdicts matched the reference labels. Macro-F1 gives each verdict class equal weight. The most frequent label alone accounted for 43.62% of the exploratory set and 40.48% of the corpus-derived set.
+
+**Why did the leader change?** On the 210-claim benchmark, the optimized pipeline got 11 more English claims right. MiniLM got 23 more Hindi claims right. Both got 22 of 80 Hinglish claims right. All 30 Hindi reference labels were Uncertain, leaving Hindi support and refutation performance unmeasured.
+
+</details>
+
+> [!IMPORTANT]
+> These exploratory results come from earlier research configurations evaluated without Gemini. The team had inspected the 149 claims during development, and the 210 claims came from the corpus plus non-health controls. The current website uses different aggregation rules and still needs an independent evaluation.
+
+## Troubleshooting
+
+<details>
+<summary><strong>The page opens, but the first verification is slow</strong></summary>
+
+The first request can load MiniLM, build the in-memory index, and load mDeBERTa. Try a second curated claim and compare the time. If the process restarts during verification, check the host's memory logs. The bundled embeddings save encoding work, while the inference models still occupy RAM.
+
+</details>
+
+<details>
+<summary><strong>The score circles are unavailable</strong></summary>
+
+Check whether any passage cleared the 0.22 similarity filter and contained usable text. If eligible passages are present, look for a DeBERTa loading error in the terminal. Run the model download in [Quick start](#quick-start) under the same account and Hugging Face cache location as the app.
+
+</details>
+
+<details>
+<summary><strong>A live provider returned records but zero passages were selected</strong></summary>
+
+Check **Retrieved evidence** for duplicate articles and context-only records. A trial registration can describe a planned outcome without reporting results. **Refresh evidence** repeats the search. Switch to curated mode to compare the same claim with the bundled collection.
+
+</details>
+
+<details>
+<summary><strong>How can I compare two wordings fairly?</strong></summary>
+
+Start in curated mode, keep Gemini settings fixed, and change one detail at a time. Try adding a negation or changing the population. Compare the interpreted claim, source titles, and passages before comparing the final labels.
+
+</details>
+
+---
+
+<p align="center"><strong>MedVerify</strong> &nbsp; · &nbsp; English &nbsp; / &nbsp; हिन्दी &nbsp; / &nbsp; Hinglish</p>
+<p align="center"><a href="#medverify">Back to top ↑</a> &nbsp; · &nbsp; <a href="#quick-start">Run locally</a> &nbsp; · &nbsp; <a href="deploy/README.md">Deployment guide</a></p>
