@@ -5,6 +5,17 @@ from pathlib import Path
 
 import gradio as gr
 
+from .auth import (
+    DEMO_PASSWORD,
+    DEMO_USERNAME,
+    append_search_history,
+    auth_error_html,
+    authenticate_user,
+    demo_credentials_html,
+    history_choices,
+    initial_demo_history,
+    render_history_html,
+)
 from .result_views import result_card
 
 
@@ -56,17 +67,57 @@ def build_demo(verify_for_website, refresh_verification, chat_about_claim):
     legacy_css = {"css": css} if int(gr.__version__.split(".")[0]) < 6 else {}
 
     with gr.Blocks(title="MedVerify AI | Health Claim Verification", **legacy_css) as demo:
-        gr.HTML("""
-            <nav class="mv-nav" aria-label="Site navigation">
-                <a class="mv-brand" href="#mv-hero-shell"><span class="mv-mark" aria-hidden="true">✚</span>MedVerify AI</a>
-                <div class="mv-nav-links">
-                    <a href="#verifier">Verify a claim</a>
-                    <a href="#mv-details">Evidence</a>
-                    <a href="#how-it-works">How it works</a>
-                </div>
-            </nav>
-        """, elem_id="mv-header")
-        gr.HTML(f"""
+        auth_state = gr.State(False)
+        gr.HTML(
+            '<div id="mv-glass-transition" class="mv-glass-transition" aria-hidden="true">'
+            '<div class="mv-glass-sheen"></div></div>',
+            elem_id="mv-glass-overlay-host",
+        )
+
+        with gr.Column(visible=True, elem_id="mv-auth-view") as auth_view:
+            with gr.Column(elem_id="mv-auth-shell"):
+                gr.HTML("""
+                    <div class="mv-auth-brand">
+                        <span class="mv-mark" aria-hidden="true">✚</span>
+                        <div>
+                            <strong>MedVerify AI</strong>
+                            <span>EN · HI · HINGLISH</span>
+                        </div>
+                    </div>
+                """, elem_id="mv-auth-brand-host")
+                with gr.Column(elem_id="mv-auth-card"):
+                    gr.Markdown("## Sign in to MedVerify\nEvidence-grounded multilingual medical claim verification.")
+                    username_input = gr.Textbox(
+                        label="Email or Username",
+                        placeholder=DEMO_USERNAME,
+                        elem_id="mv-auth-user",
+                    )
+                    password_input = gr.Textbox(
+                        label="Password",
+                        type="password",
+                        placeholder="Enter password",
+                        elem_id="mv-auth-pass",
+                    )
+                    auth_feedback = gr.HTML("", elem_id="mv-auth-feedback")
+                    with gr.Row(elem_id="mv-auth-actions"):
+                        fill_demo_btn = gr.Button("Fill demo credentials", elem_id="mv-fill-demo")
+                        login_btn = gr.Button("Sign in", variant="primary", elem_id="mv-login-submit")
+                gr.HTML(demo_credentials_html(), elem_id="mv-demo-creds")
+
+        with gr.Column(visible=False, elem_id="mv-main-view") as main_view:
+            with gr.Row(elem_id="mv-header"):
+                gr.HTML("""
+                    <nav class="mv-nav" aria-label="Site navigation">
+                        <a class="mv-brand" href="#mv-hero-shell"><span class="mv-mark" aria-hidden="true">✚</span>MedVerify AI</a>
+                        <div class="mv-nav-links">
+                            <a href="#verifier">Verify a claim</a>
+                            <a href="#mv-details">Evidence</a>
+                            <a href="#how-it-works">How it works</a>
+                        </div>
+                    </nav>
+                """, elem_id="mv-nav-html")
+                logout_btn = gr.Button("Sign out", elem_id="mv-logout-btn")
+            gr.HTML(f"""
             <section class="mv-hero">
                 <h1>MEDVERIFY</h1>
                 <div class="mv-hero-meta">
@@ -85,60 +136,76 @@ def build_demo(verify_for_website, refresh_verification, chat_about_claim):
             </section>
         """, elem_id="mv-hero-shell")
 
-        with gr.Column(elem_id="verifier"):
-            with gr.Column(elem_id="mv-controls"):
-                gr.Markdown("## Check a health claim")
-                with gr.Row(elem_id="mv-input-row"):
-                    with gr.Column(scale=3, min_width=270):
-                        claim_input = gr.Textbox(
-                            label="Health claim",
-                            placeholder="Enter a claim in English, Hindi, or Hinglish",
-                            lines=4,
-                        )
-                    with gr.Column(scale=2, min_width=225):
-                        examples_input = gr.Dropdown(
-                            choices=example_choices, value=None, label="Example claims",
-                            info="Verdict labels were checked in curated mode with Gemini off.",
-                            filterable=False, elem_id="mv-examples",
-                        )
-                    with gr.Column(scale=2, min_width=210):
-                        mode_selector = gr.Radio(
-                            choices=[("Curated medical dataset", curated), ("Live biomedical sources", live)],
-                            value=curated, label="Retrieval mode", elem_id="mv-mode",
-                        )
-                        gemini_key_input = gr.Textbox(label="Gemini API key", type="password", visible=False)
-                        with gr.Accordion("Optional Google Fact Check API key", open=False):
-                            google_key_input = gr.Textbox(label="Google Fact Check API key", type="password")
-                gr.HTML(
-                    '<div class="mv-health-line" aria-hidden="true">'
-                    '<span class="mv-health-trace"></span></div>'
-                    '<div class="mv-verification-status" role="status"></div>',
-                    elem_id="mv-health-line",
-                )
-                with gr.Row(elem_id="mv-actions"):
-                    refresh_btn = gr.Button("Refresh evidence", elem_id="mv-refresh")
-                    verify_btn = gr.Button("Verify claim", variant="primary", elem_id="mv-submit")
+            with gr.Column(elem_id="verifier"):
+                with gr.Column(elem_id="mv-controls"):
+                    gr.Markdown("## Check a health claim")
+                    with gr.Row(elem_id="mv-input-row"):
+                        with gr.Column(scale=3, min_width=270):
+                            claim_input = gr.Textbox(
+                                label="Health claim",
+                                placeholder="Enter a claim in English, Hindi, or Hinglish",
+                                lines=4,
+                            )
+                        with gr.Column(scale=2, min_width=225):
+                            examples_input = gr.Dropdown(
+                                choices=example_choices, value=None, label="Example claims",
+                                info="Verdict labels were checked in curated mode with Gemini off.",
+                                filterable=False, elem_id="mv-examples",
+                            )
+                        with gr.Column(scale=2, min_width=210):
+                            mode_selector = gr.Radio(
+                                choices=[("Curated medical dataset", curated), ("Live biomedical sources", live)],
+                                value=curated, label="Retrieval mode", elem_id="mv-mode",
+                            )
+                            gemini_key_input = gr.Textbox(label="Gemini API key", type="password", visible=False)
+                            with gr.Accordion("Optional Google Fact Check API key", open=False):
+                                google_key_input = gr.Textbox(label="Google Fact Check API key", type="password")
+                    gr.HTML(
+                        '<div class="mv-health-line" aria-hidden="true">'
+                        '<span class="mv-health-trace"></span></div>'
+                        '<div class="mv-verification-status" role="status"></div>',
+                        elem_id="mv-health-line",
+                    )
+                    with gr.Row(elem_id="mv-actions"):
+                        refresh_btn = gr.Button("Refresh evidence", elem_id="mv-refresh")
+                        verify_btn = gr.Button("Verify claim", variant="primary", elem_id="mv-submit")
 
-            verdict_banner = gr.HTML(result_card(), elem_id="mv-result")
-            lang_output = gr.Textbox(visible=False)
-            health_output = gr.Textbox(visible=False)
-            verdict_output = gr.Textbox(visible=False)
-            risk_output = gr.Textbox(visible=False)
-            with gr.Tabs(elem_id="mv-details"):
-                with gr.Tab("Retrieved evidence"):
-                    evidence_output = gr.Markdown(elem_id="mv-evidence")
-                with gr.Tab("Clinical summary"):
-                    explanation_output = gr.Markdown()
-                with gr.Tab("Gemini chatbot"):
-                    gr.Markdown("Ask a follow-up about the last verified claim or its evidence.")
-                    claim_chat = gr.Chatbot(label="Claim conversation", height=320)
-                    followup_input = gr.Textbox(label="Follow-up question", placeholder="What evidence supports this result?")
-                    followup_button = gr.Button("Ask Gemini")
-            chat_context = gr.State({})
-            verification_snapshot = gr.State({})
-            disclaimer_output = gr.Markdown(elem_id="mv-disclaimer")
+                verdict_banner = gr.HTML(result_card(), elem_id="mv-result")
+                lang_output = gr.Textbox(visible=False)
+                health_output = gr.Textbox(visible=False)
+                verdict_output = gr.Textbox(visible=False)
+                risk_output = gr.Textbox(visible=False)
+                with gr.Tabs(elem_id="mv-details"):
+                    with gr.Tab("Retrieved evidence"):
+                        evidence_output = gr.Markdown(elem_id="mv-evidence")
+                    with gr.Tab("Clinical summary"):
+                        explanation_output = gr.Markdown()
+                    with gr.Tab("Gemini chatbot"):
+                        gr.Markdown("Ask a follow-up about the last verified claim or its evidence.")
+                        claim_chat = gr.Chatbot(label="Claim conversation", height=320)
+                        followup_input = gr.Textbox(label="Follow-up question", placeholder="What evidence supports this result?")
+                        followup_button = gr.Button("Ask Gemini")
+                    with gr.Tab("Search history", elem_id="mv-history-tab"):
+                        gr.Markdown(f"Recent searches for `{DEMO_USERNAME}`.")
+                        with gr.Row(elem_id="mv-history-controls"):
+                            history_picker = gr.Dropdown(
+                                choices=history_choices(initial_demo_history()),
+                                value=None,
+                                label="Load a previous search",
+                                filterable=False,
+                                elem_id="mv-history-picker",
+                            )
+                            clear_history_btn = gr.Button("Clear history", elem_id="mv-clear-history")
+                        history_html = gr.HTML(
+                            render_history_html(initial_demo_history()),
+                            elem_id="mv-history-list-host",
+                        )
+                history_state = gr.State(initial_demo_history())
+                chat_context = gr.State({})
+                verification_snapshot = gr.State({})
+                disclaimer_output = gr.Markdown(elem_id="mv-disclaimer")
 
-        gr.HTML("""
+            gr.HTML("""
             <section class="mv-flow" aria-labelledby="mv-flow-title">
                 <div class="mv-flow-header">
                     <div>
@@ -177,6 +244,83 @@ def build_demo(verify_for_website, refresh_verification, chat_about_claim):
             </section>
         """, elem_id="how-it-works")
 
+        def handle_login(username, password):
+            ok, error = authenticate_user(username, password)
+            if ok:
+                return True, gr.update(visible=False), gr.update(visible=True), "", ""
+            return False, gr.update(visible=True), gr.update(visible=False), auth_error_html(error), gr.update()
+
+        def handle_logout():
+            return False, gr.update(visible=True), gr.update(visible=False), "", ""
+
+        def fill_demo_credentials():
+            return DEMO_USERNAME, DEMO_PASSWORD, ""
+
+        play_glass_transition = """() => {
+            const mainView = document.getElementById("mv-main-view");
+            const overlay = document.getElementById("mv-glass-transition");
+            if (!mainView || mainView.classList.contains("hidden") || getComputedStyle(mainView).display === "none") {
+                return;
+            }
+            window.scrollTo({ top: 0, behavior: "instant" });
+            if (overlay) {
+                overlay.classList.remove("mv-glass-active");
+                void overlay.offsetWidth;
+                overlay.classList.add("mv-glass-active");
+                window.setTimeout(() => overlay.classList.remove("mv-glass-active"), 950);
+            }
+            mainView.classList.remove("mv-glass-entering");
+            void mainView.offsetWidth;
+            mainView.classList.add("mv-glass-entering");
+            window.setTimeout(() => mainView.classList.remove("mv-glass-entering"), 950);
+        }"""
+
+        play_glass_to_auth = """() => {
+            const authView = document.getElementById("mv-auth-view");
+            const overlay = document.getElementById("mv-glass-transition");
+            if (!authView || authView.classList.contains("hidden") || getComputedStyle(authView).display === "none") {
+                return;
+            }
+            window.scrollTo({ top: 0, behavior: "instant" });
+            if (overlay) {
+                overlay.classList.remove("mv-glass-active");
+                void overlay.offsetWidth;
+                overlay.classList.add("mv-glass-active");
+                window.setTimeout(() => overlay.classList.remove("mv-glass-active"), 950);
+            }
+            authView.classList.remove("mv-glass-entering");
+            void authView.offsetWidth;
+            authView.classList.add("mv-glass-entering");
+            window.setTimeout(() => authView.classList.remove("mv-glass-entering"), 950);
+        }"""
+
+        auth_outputs = [auth_state, auth_view, main_view, auth_feedback, password_input]
+        fill_demo_btn.click(
+            fill_demo_credentials,
+            inputs=None,
+            outputs=[username_input, password_input, auth_feedback],
+            queue=False,
+            api_name=False,
+        )
+        for auth_trigger in (login_btn.click, username_input.submit, password_input.submit):
+            auth_event = auth_trigger(
+                handle_login,
+                inputs=[username_input, password_input],
+                outputs=auth_outputs,
+                queue=False,
+                api_name=False,
+            )
+            auth_event.then(fn=None, js=play_glass_transition, queue=False, api_name=False)
+
+        logout_event = logout_btn.click(
+            handle_logout,
+            inputs=None,
+            outputs=auth_outputs,
+            queue=False,
+            api_name=False,
+        )
+        logout_event.then(fn=None, js=play_glass_to_auth, queue=False, api_name=False)
+
         examples_input.change(choose_example, examples_input, [claim_input, mode_selector], queue=False)
         verify_inputs = [claim_input, mode_selector, google_key_input, gemini_key_input, verification_snapshot]
         verify_outputs = [
@@ -203,6 +347,35 @@ def build_demo(verify_for_website, refresh_verification, chat_about_claim):
                 if (status && !pending) status.textContent = "";
             }
         }"""
+        def record_history_step(claim, lang, verdict, risk, mode_label, entries):
+            updated = append_search_history(entries, claim, lang, verdict, risk, mode_label)
+            return (
+                updated,
+                render_history_html(updated),
+                gr.update(choices=history_choices(updated), value=None),
+            )
+
+        def load_from_history(selected_claim):
+            return selected_claim or gr.update()
+
+        def clear_demo_history():
+            return [], render_history_html([]), gr.update(choices=[], value=None)
+
+        history_picker.change(
+            load_from_history,
+            inputs=history_picker,
+            outputs=claim_input,
+            queue=False,
+            api_name=False,
+        )
+        clear_history_btn.click(
+            clear_demo_history,
+            inputs=None,
+            outputs=[history_state, history_html, history_picker],
+            queue=False,
+            api_name=False,
+        )
+
         for trigger, callback, api_name in (
             (verify_btn.click, verify_for_website, "verify_claim"),
             (claim_input.submit, verify_for_website, False),
@@ -211,6 +384,13 @@ def build_demo(verify_for_website, refresh_verification, chat_about_claim):
             event = trigger(callback, verify_inputs, verify_outputs, api_name=api_name,
                             concurrency_id="verification", js=start_trace, show_progress="hidden",
                             trigger_mode="once")
+            event.then(
+                record_history_step,
+                inputs=[claim_input, lang_output, verdict_output, risk_output, mode_selector, history_state],
+                outputs=[history_state, history_html, history_picker],
+                queue=False,
+                api_name=False,
+            )
             event.then(fn=None, js=stop_trace, queue=False, api_name=False)
         chat_inputs = [followup_input, claim_chat, chat_context, gemini_key_input]
         chat_outputs = [claim_chat, followup_input]
