@@ -11,3 +11,5 @@ scratch/
 data/sources/hinglish/
 .cache/
 data/sources/medical_nlp_training_datasets.xlsx
+private/
+*.sqlite3*

@@ -20,6 +20,7 @@ if env_file.is_file():
     for line in env_file.read_text(encoding="utf-8-sig").splitlines():
         name, separator, value = line.strip().partition("=")
         if separator and name.strip() in {
+            "SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "MEDVERIFY_DB",
             "GEMINI_API_KEY", "FACT_CHECK_GEMINI_MODEL", "FACT_CHECK_LLM_BASE_URL",
             "FACT_CHECK_LLM_MODEL", "FACT_CHECK_LLM_API_KEY", "GOOGLE_FACTCHECK_API_KEY",
         }:
